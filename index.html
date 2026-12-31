@@ -62,6 +62,7 @@ function login() {
 }
 
 function show(t) {
+  stopScan();
   tab = t || tab;
   $('nav').innerHTML = Object.keys(TABS).map(k => `<button class="${k === tab ? 'on' : ''}" onclick="show('${k}')">${TABS[k]}</button>`).join('');
   ({ stock, orders, report })[tab]();
@@ -109,15 +110,41 @@ async function findByPhoto(file) {
   URL.revokeObjectURL(url);
 }
 
+const KINDS = ['جلد', 'حديد'];
+const BRANDS = ['كاسيو', 'تيسوت', 'رولكس', 'أوميغا', 'سيكو', 'سيتيزن', 'فوسيل', 'أخرى'];
+const brands = () => [...new Set([...BRANDS, ...db.items.map(x => String(x.brand || '')).filter(Boolean)])];
+let kind = '', brand = '';
+
 function stock() {
   $('main').innerHTML = `<button onclick="editItem()">+ ساعة جديدة</button><button onclick="call('load')">تحديث</button>
-    <input placeholder="ابحث باسم الساعة" value="${esc(search)}" oninput="search=this.value;ranked=null;list()"><label class="card" style="display:block">بحث بالصورة<input type="file" accept="image/*" onchange="findByPhoto(this.files[0])"></label>`
-    + (ranked ? `<button onclick="ranked=null;stock()">عرض الكل</button><p>الأشبه أولاً</p>` : '') + `<div class="grid" id="list"></div>`;
+    <input placeholder="ابحث باسم الساعة" value="${esc(search)}" oninput="search=this.value;ranked=null;list()"><label class="card" style="display:block">بحث بالصورة<input type="file" accept="image/*" onchange="findByPhoto(this.files[0])"></label>
+    <div id="cats"></div><div class="grid" id="list"></div>`;
   list();
 }
 
+// الأقسام: جلد أو حديد، وبعدها الماركة. البحث يدوّر بكل الساعات
 function list() {
-  const items = ranked ? ranked.map(id => db.items.find(i => i.id === id)).filter(Boolean) : db.items.filter(x => String(x.name).includes(search));
+  let items = [], cats = '';
+  if (ranked) {
+    items = ranked.map(id => db.items.find(i => i.id === id)).filter(Boolean);
+    cats = `<button onclick="ranked=null;stock()">عرض الكل</button><p>الأشبه أولاً</p>`;
+  } else if (search) {
+    items = db.items.filter(x => String(x.name).includes(search));
+  } else if (!kind) {
+    items = db.items.filter(x => !x.type);
+    cats = `<div class="grid">${KINDS.map(k => `<button style="padding:34px 0;font-size:20px" onclick="kind='${k}';stock()">ساعات ${k}</button>`).join('')}</div>`
+      + (items.length ? '<p>بدون قسم (اضغط تعديل واختار القسم والماركة)</p>' : '');
+  } else {
+    const all = db.items.filter(x => x.type === kind);
+    if (!brand) {
+      cats = `<button onclick="kind='';stock()">رجوع للأقسام</button><h3>ساعات ${kind}: اختار الماركة</h3><div class="grid">`
+        + brands().map(b => `<button style="padding:20px 0" data-b="${esc(b)}" onclick="brand=this.dataset.b;stock()">${esc(b)} (${all.filter(x => (x.brand || 'أخرى') === b).length})</button>`).join('') + '</div>';
+    } else {
+      items = all.filter(x => (x.brand || 'أخرى') === brand);
+      cats = `<button onclick="brand='';stock()">رجوع للماركات</button><h3>${kind} - ${esc(brand)}</h3>` + (items.length ? '' : '<p>ماكو ساعات بهاي الماركة</p>');
+    }
+  }
+  $('cats').innerHTML = cats;
   $('list').innerHTML = items.map(x => `<div class="card">
     ${x.photo ? `<img src="${esc(x.photo)}" onclick="share('${x.id}')">` : ''}
     <b>${esc(x.name)}</b><div>${money(x.price)}</div>
@@ -132,10 +159,13 @@ function editItem(id) {
   $('main').innerHTML = `<div class="card">
     <label>الصورة<input type="file" accept="image/*" onchange="shrink(this.files[0])"></label>
     <label>الاسم<input id="name" value="${esc(x.name)}"></label>
+    <label>القسم<select id="type"><option value="">اختار القسم</option>${KINDS.map(k => `<option value="${k}" ${k === (id ? x.type : kind) ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+    <label>الماركة<select id="brand">${brands().map(b => `<option ${b === ((id ? x.brand : brand) || 'أخرى') ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
+    <label>ماركة جديدة (إذا ما موجودة بالقائمة)<input id="brandNew"></label>
     <label>سعر الشراء<input id="cost" type="number" inputmode="numeric" value="${x.cost}"></label>
     <label>سعر البيع<input id="price" type="number" inputmode="numeric" value="${x.price}"></label>
     <label>العدد<input id="qty" type="number" inputmode="numeric" value="${x.qty}"></label>
-    <button id="save" onclick="call('saveItem',{id:'${id || ''}',name:$('name').value,cost:$('cost').value,price:$('price').value,qty:$('qty').value,photo})">حفظ</button>
+    <button id="save" onclick="call('saveItem',{id:'${id || ''}',name:$('name').value,cost:$('cost').value,price:$('price').value,qty:$('qty').value,type:$('type').value,brand:$('brandNew').value.trim()||$('brand').value,photo})">حفظ</button>
     <button onclick="show()">رجوع</button></div>`;
 }
 
@@ -177,14 +207,41 @@ function sell(id) {
   $('main').innerHTML = `<div class="card"><h3>حجز: ${esc(x.name)}</h3>
     <label>سعر البيع<input id="price" type="number" inputmode="numeric" value="${x.price}"></label>
     <label>أجرة توصيل علينا (إذا الزبون يدفعها خليها 0)<input id="fee" type="number" inputmode="numeric" value="0"></label>
-    <label>صوّر باركود الستيكر<input type="file" accept="image/*" capture="environment" onchange="scan(this.files[0])"></label>
+    <div id="cam"></div>
+    <button onclick="startScan()">امسح المربع اللي على الوصل</button>
     <label>رقم الباركود<input id="barcode"></label>
+    <label>إذا الكاميرا ما قرت، صوّر المربع من قريب<input type="file" accept="image/*" capture="environment" onchange="scan(this.files[0])"></label>
     <button onclick="call('order',{itemId:'${id}',price:$('price').value,fee:$('fee').value,barcode:$('barcode').value},()=>show('orders'))">تأكيد الحجز</button>
     <button onclick="show()">رجوع</button></div>`;
+  startScan();
+}
+
+// الكاميرا المباشرة: تنفتح ويا البيع وتقرأ الباركود بدون تصوير
+let cam = null;
+function stopScan() {
+  if (!cam) return;
+  const { reader, started } = cam;
+  cam = null;
+  started.then(() => reader.stop()).then(() => reader.clear()).catch(() => {});
+}
+
+function startScan() {
+  stopScan();
+  if (!window.Html5Qrcode) return;
+  const reader = new Html5Qrcode('cam');
+  const started = reader.start({ facingMode: 'environment' }, { fps: 10, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * .8); return { width: s, height: s }; } }, code => {
+    if (!cam || cam.reader !== reader) return;
+    $('barcode').value = code;
+    if (navigator.vibrate) navigator.vibrate(100);
+    stopScan();
+  });
+  cam = { reader, started };
+  started.catch(() => { if (cam && cam.reader === reader) alert('الكاميرا ما انفتحت، وافق على إذن الكاميرا أو اكتب الرقم'); });
 }
 
 function scan(file) {
   if (!file) return;
+  stopScan();
   new Html5Qrcode('reader').scanFile(file, false)
     .then(code => $('barcode').value = code)
     .catch(() => alert('ما انقرا الباركود، صوّره أقرب أو اكتب الرقم'));
